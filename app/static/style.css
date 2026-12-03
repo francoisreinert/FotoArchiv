@@ -672,3 +672,23 @@ a.stat:hover { border-color: #4a525b; }
 .locres .li:hover { background: var(--hover, rgba(127,127,127,.15)); }
 .locmap { height: 260px; border-radius: 8px; margin: 8px 0 6px; background: rgba(127,127,127,.12); }
 .locsel { margin-bottom: 6px; }
+
+/* Hintergrundarbeiten links unten (#jobs) */
+#jobs { margin: 10px 2px 4px; display: flex; flex-direction: column; gap: 6px; }
+#jobs:empty { display: none; }
+#jobs .job { display: block; padding: 8px 10px; border-radius: 8px; background: var(--panel2); color: var(--text); font-size: 12px; line-height: 1.35; }
+#jobs .job b { display: block; font-size: 12.5px; }
+#jobs .job span { color: var(--muted); }
+#jobs .job .pbar { margin-top: 5px; }
+.pbar { height: 5px; background: rgba(255,255,255,.08); border-radius: 4px; overflow: hidden; }
+.pbar i { display: block; height: 100%; background: var(--accent); }
+#jobs .job.fehler { background: #3a1f22; }
+#jobs .job.fehler span { color: #ffb4a9; }
+.jobfehler { color: #ffb4a9; margin: 8px 0; }
+
+/* Fernbedienung/Tastatur (fernbedienung.js): deutliche Markierung, auch aus Sofaentfernung */
+:is(a, button, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid #ffc46e; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(255,196,110,.25); }
+#side a:focus-visible { background: #3a2f1c; color: #ffe2b0; }
+.vgrid:focus { outline: none; }
+.vgrid:focus .cell.kf { z-index: 3; outline: 4px solid #ffc46e; outline-offset: -4px; box-shadow: 0 0 0 4px rgba(255,196,110,.35), 0 10px 30px rgba(0,0,0,.6); }
+.vgrid:focus .cell.kf img { transform: scale(1.04); transition: transform .12s; }

@@ -64,6 +64,10 @@ unpacked once into your user folder (about a minute).
 
 ## Updating to a new version
 
+From version 1.9 on: **Settings › Library › Version & update › “Download & install update”**. FotoArchiv downloads the new
+release from GitHub, installs it and restarts – `data/`, `Musik/` and downloaded models stay untouched, the previous
+program version is kept in `.update/`. Older versions update once by hand:
+
 1. Quit FotoArchiv (Settings › Library › “Quit FotoArchiv”, or close the black window).
 2. Replace everything in your `FotoArchiv` folder with the contents of the new ZIP – **except the `data`
    folder** (catalog, people, albums, edits, settings, thumbnails) and your own songs in `Musik`.
@@ -157,6 +161,10 @@ Oberfläche auf **Deutsch und Englisch**.
 3. Im Browser den **Fotoordner wählen** und „Bibliothek aktualisieren“.
 
 ### Auf eine neue Version aktualisieren
+
+Ab Version 1.9: **Einstellungen › Bibliothek › Version & Update › „Update laden & installieren“**. FotoArchiv lädt die neue
+Version von GitHub, spielt sie ein und startet neu – `data/`, `Musik/` und geladene Modelle bleiben unangetastet, die
+bisherige Programmversion liegt danach in `.update/`. Ältere Versionen einmalig von Hand:
 
 1. FotoArchiv beenden (Einstellungen › Bibliothek › „FotoArchiv beenden“ oder das schwarze Fenster schließen).
 2. Alles im Ordner `FotoArchiv` durch den Inhalt der neuen ZIP ersetzen – **außer dem Ordner `data`** (Katalog,

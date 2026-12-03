@@ -110,7 +110,7 @@ def download(progress=None):
         if os.path.exists(path) or (path in (TEXT_X86, TEXT_ARM) and path != text_model()):
             continue
         if progress:
-            progress(os.path.basename(path))
+            progress(os.path.basename(path), 0, 0)
         if "github.com" in url:  # Release-Datei über die API (der direkte Link leitet manchmal zur Anmeldung)
             api = "https://api.github.com/repos/notAI-tech/NudeNet/releases/tags/v3.4-weights"
             with urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": "FotoArchiv"})) as r:
@@ -120,12 +120,16 @@ def download(progress=None):
         else:
             req = urllib.request.Request(url, headers={"User-Agent": "FotoArchiv"})
         tmp = path + ".part"
-        with urllib.request.urlopen(req) as r, open(tmp, "wb") as f:
+        with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+            total, done = int(r.headers.get("Content-Length") or 0), 0
             while True:
                 b = r.read(1 << 20)
                 if not b:
                     break
                 f.write(b)
+                done += len(b)
+                if progress:
+                    progress(os.path.basename(path), done, total)
         os.replace(tmp, path)
 
 

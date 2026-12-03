@@ -226,6 +226,8 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+# Update per Knopf: Download und alte Programmversion
+.update/
 """
 
 

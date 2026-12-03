@@ -23,7 +23,7 @@ import privacy  # noqa: E402
 import remote  # noqa: E402
 from common import FACE_KEY_OFFSET, PREVIEWS, THUMBS, connect, to_abs  # noqa: E402
 
-PORT = 8765
+PORT = int(os.environ.get("FOTOARCHIV_PORT") or 8765)  # zum Testen einer zweiten Kopie: anderer Port
 _local = threading.local()
 _tree_cache = {}
 
@@ -921,6 +921,7 @@ def r_content_scan(h, p):
     if b.get("stop"):
         content.JOB["stop"] = True
         return h.send_json({"ok": True})
+    content.JOB["error"] = None
     cfg = common.load_config()
     if not cfg.get("content"):
         cfg["content"] = True  # ab jetzt auch Neues nach dem Einlesen prüfen
@@ -932,22 +933,100 @@ def r_content_download(h, p):
     """Modelle laden (+ onnxruntime aus runtime/wheels), dann Erkennung starten – im Hintergrund."""
     import content
 
+    import traceback
+
+    def prog(f, done, total):
+        mb = lambda n: "%d MB" % (n / 1e6)
+        content.JOB.update(message="Lädt %s … %s" % (f, (mb(done) + (" von " + mb(total) if total else "")) if done else ""),
+                           dl_done=done, dl_total=total)
+
     def run():
+        content.JOB.update(downloading=True, error=None, dl_done=0, dl_total=0)
         try:
-            content.JOB["message"] = "Modelle werden geladen …"
+            content.JOB["message"] = "Laufzeit wird vorbereitet …"
             if not content.ensure_runtime():
-                content.JOB["message"] = "onnxruntime fehlt und ließ sich nicht installieren."
+                content.JOB.update(message="onnxruntime fehlt und ließ sich nicht installieren.",
+                                   error="onnxruntime fehlt und ließ sich nicht installieren.")
                 return
-            content.download(lambda f: content.JOB.update(message="Lädt " + f + " …"))
+            content.download(prog)
             cfg = common.load_config()
             cfg["content"] = True
             common.save_config(cfg)
+            content.JOB["message"] = "Modelle geladen – Erkennung startet …"
             content.scan()
         except Exception as ex:
-            content.JOB["message"] = "Fehler beim Laden: %s" % ex
+            content.JOB.update(message="Fehler beim Laden: %s" % ex, error="Fehler beim Laden: %s" % ex)
+            traceback.print_exc()
+        finally:
+            content.JOB["downloading"] = False
 
+    if content.JOB.get("downloading"):
+        return h.send_json({"ok": True, "laeuft": True})
     threading.Thread(target=run, daemon=True).start()
     h.send_json({"ok": True})
+
+
+def _eta(done, total, started):
+    if not (done and total and started):
+        return None
+    return (total - done) / max(1e-6, done / max(1.0, time.time() - started))
+
+
+def r_jobs(h, p):
+    """Alle Hintergrundarbeiten auf einen Blick (Statusanzeige in der Seitenleiste, fragt alle paar Sekunden)."""
+    import content
+    import docs
+    import dups
+    import indexer
+
+    out = []
+    pr = indexer.PROGRESS.snapshot()
+    if pr.get("running"):
+        out.append({"id": "index", "titel": "Einlesen" + (": " + pr["phase"] if pr.get("phase") else ""), "seite": "#/einstellungen",
+                    "done": pr.get("done", 0), "total": pr.get("total", 0), "eta": pr.get("eta"), "text": pr.get("message") or ""})
+    cj = content.JOB
+    if cj.get("downloading"):
+        out.append({"id": "content-dl", "titel": "Bildinhalt: Modelle laden", "seite": "#/inhalt",
+                    "done": cj.get("dl_done", 0), "total": cj.get("dl_total", 0), "text": cj.get("message") or ""})
+    elif cj.get("running"):
+        out.append({"id": "content", "titel": "Bildinhalt & Heikel prüfen", "seite": "#/inhalt",
+                    "done": cj.get("done", 0), "total": cj.get("total", 0),
+                    "eta": _eta(cj.get("done"), cj.get("total"), cj.get("started")), "text": ""})
+    elif cj.get("error") or str(cj.get("message") or "").startswith("Fehler"):
+        out.append({"id": "content", "titel": "Bildinhalt", "seite": "#/inhalt", "fehler": cj.get("error") or cj.get("message")})
+    dj = docs.JOB
+    if dj.get("running"):
+        out.append({"id": "docs", "titel": "Dokumente suchen", "seite": "#/dokumente", "done": dj.get("done", 0),
+                    "total": dj.get("total", 0), "eta": _eta(dj.get("done"), dj.get("total"), dj.get("started")),
+                    "text": "%d gefunden" % dj.get("found", 0) if dj.get("found") else ""})
+    elif str(dj.get("message") or "").startswith("Fehler"):
+        out.append({"id": "docs", "titel": "Dokumente", "seite": "#/dokumente", "fehler": dj["message"]})
+    import update
+
+    if update.JOB.get("running") or update.JOB.get("error"):
+        u = update.JOB
+        out.append({"id": "update", "titel": "Update", "seite": "#/einstellungen", "fehler": u.get("error"),
+                    "done": u.get("done", 0), "total": u.get("total", 0), "text": u.get("phase") or ""} if not u.get("error")
+                   else {"id": "update", "titel": "Update", "seite": "#/einstellungen", "fehler": u["error"]})
+    uj = dups.JOB
+    if uj.get("running"):
+        out.append({"id": "dups", "titel": "Duplikate übernehmen", "seite": "#/duplikate",
+                    "done": uj.get("done", 0), "total": uj.get("total", 0), "text": ""})
+    h.send_json({"jobs": out})
+
+
+def r_update(h, p):
+    import update
+
+    d = dict(update.check(force=bool(p.get("neu"))))
+    d["job"] = {k: v for k, v in update.JOB.items() if k != "ziel_version"}
+    h.send_json(d)
+
+
+def r_update_start(h, p):
+    import update
+
+    h.send_json(update.start(lambda: threading.Thread(target=_restart, daemon=True).start()))
 
 
 def r_content_level(h, p):
@@ -3420,6 +3499,9 @@ ROUTES = [
     ("GET", r"/api/live/count", r_live_count),
     ("POST", r"/api/items/edit", r_items_edit),
     ("GET", r"/api/content", r_content),
+    ("GET", r"/api/jobs", r_jobs),
+    ("GET", r"/api/update", r_update),
+    ("POST", r"/api/update/start", r_update_start),
     ("POST", r"/api/content/scan", r_content_scan),
     ("POST", r"/api/content/download", r_content_download),
     ("POST", r"/api/content/notnude", r_content_notnude),

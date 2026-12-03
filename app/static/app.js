@@ -642,11 +642,25 @@ const routes = {
     tab = tab || "suche";
     const num = n => (n || 0).toLocaleString("de-DE");
     const job = st.job;
+    // Läuft etwas, die Seite von selbst auffrischen (nicht während man tippt oder etwas markiert hat)
+    if (job.downloading || job.running) setTimeout(() => {
+      const a = document.activeElement;
+      if (location.hash === hash && !(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) && !(currentGrid && currentGrid.sel.size) && viewer.el.hidden && !$(".modal-bg")) route();
+    }, job.downloading ? 3000 : 10000);
+    const pctOf = (a, b) => (b ? Math.min(100, Math.round(100 * a / b)) : 0);
     const status = !st.available
-      ? `<div class="card"><b>Bildinhalt-Erkennung ist noch nicht eingerichtet.</b> Dafür werden einmalig Modelle geladen (~620 MB, ${esc(st.missing.join(", ") || "Laufzeit")}).
-         Danach rechnet alles auf diesem Rechner – kein Foto verlässt ihn. <button id="cdl" class="primary">Einrichten</button></div>`
-      : job.running ? `<div class="muted" style="margin:4px 0 10px">Erkennung läuft: ${num(job.done)} von ${num(job.total)} geprüft
-         (bis dahin findet die Suche nur die schon geprüften) <button id="cstop" class="ghost">Anhalten</button></div>`
+      ? (job.downloading
+        ? `<div class="card"><b>Bildinhalt wird eingerichtet …</b> ${esc(job.message || "")}
+           ${job.dl_total ? `<div class="pbar" style="margin:8px 0"><i style="width:${pctOf(job.dl_done, job.dl_total)}%"></i></div>` : ""}
+           <div class="muted">Je nach Leitung einige Minuten. Danach startet die Erkennung von selbst – den Fortschritt zeigt auch die Anzeige links unten.</div></div>`
+        : `<div class="card"><b>Bildinhalt-Erkennung ist noch nicht eingerichtet.</b> Dafür werden einmalig Modelle geladen (~620 MB, ${esc(st.missing.join(", ") || "Laufzeit")}).
+         Danach rechnet alles auf diesem Rechner – kein Foto verlässt ihn.
+         ${job.error ? `<div class="jobfehler">${esc(job.error)}</div>` : ""}<button id="cdl" class="primary">${job.error ? "Erneut versuchen" : "Einrichten"}</button></div>`)
+      : job.downloading || (job.running && !job.total) ? `<div class="muted" style="margin:4px 0 10px">${esc(job.message || "Erkennung startet …")}</div>`
+      : job.running ? `<div style="margin:4px 0 10px"><div class="muted">Erkennung läuft: ${num(job.done)} von ${num(job.total)} geprüft (${pctOf(job.done, job.total)} %)${
+         job.done && job.started ? " · noch ca. " + fmtEta((job.total - job.done) / (job.done / Math.max(1, Date.now() / 1000 - job.started))) : ""}
+         – bis dahin findet die Suche nur die schon geprüften <button id="cstop" class="ghost">Anhalten</button></div>
+         <div class="pbar" style="margin-top:6px"><i style="width:${pctOf(job.done, job.total)}%"></i></div></div>`
       : st.todo ? `<div class="muted" style="margin:4px 0 10px">${num(st.todo)} Fotos noch nicht geprüft <button id="cscan">Jetzt prüfen</button>${job.message ? " · " + esc(job.message) : ""}</div>` : "";
     const tabs = `<div class="doctabs">
       <a href="#/inhalt"><button class="${tab === "suche" ? "on" : ""}">🔎 Suche</button></a>
@@ -656,7 +670,7 @@ const routes = {
       <a href="#/inhalt/nein"><button class="${tab === "nein" ? "on" : ""}" title="Als „nicht heikel“ markiert – hier wieder zurückholen">Nicht heikel</button></a></div>`;
     const bindStatus = head => {
       const d = $("#cdl", head), s = $("#cstop", head), c = $("#cscan", head);
-      if (d) d.onclick = async () => { d.disabled = true; d.textContent = "Wird geladen …"; await api("/api/content/download", {}); toast("Modelle werden geladen – danach startet die Erkennung", 6000); setTimeout(route, 4000); };
+      if (d) d.onclick = async () => { d.disabled = true; d.textContent = "Wird geladen …"; await api("/api/content/download", {}); toast("Modelle werden geladen – danach startet die Erkennung", 6000); setTimeout(route, 1500); };
       if (s) s.onclick = async () => { await api("/api/content/scan", { stop: true }); setTimeout(route, 1500); };
       if (c) c.onclick = async () => { await api("/api/content/scan", {}); setTimeout(route, 1500); };
     };
@@ -1686,6 +1700,7 @@ const routes = {
       <div class="card" id="remotecard" data-fold="remote"><h2>Im Heimnetz bedienen</h2><div class="muted">lädt …</div></div>
       <div class="card" data-fold="lang"><h2>Sprache · Language</h2>
         <select id="langsel" translate="no"><option value="de">Deutsch</option><option value="en">English</option></select></div>
+      <div class="card" id="updcard"><h2>Version &amp; Update</h2><p class="muted">Wird geprüft …</p></div>
       <div class="card"><h2>Beenden</h2><p class="muted">Vor dem Abziehen der Festplatte FotoArchiv beenden.</p><button id="quit" class="danger">FotoArchiv beenden</button></div>`;
       bindTvSettings(page);
       bindRemote($("#remotecard", page));
@@ -1744,6 +1759,7 @@ const routes = {
         await api("/api/config", { folders, hide_duplicates: $("#hdup", page).checked, hide_raw_with_jpeg: $("#hraw", page).checked });
         toast("Gespeichert");
       };
+      updateKarte($("#updcard", page));
       $("#quit", page).onclick = async () => {
         if (!await confirmBox("FotoArchiv beenden?")) return;
         await api("/api/quit", {});
@@ -3807,3 +3823,81 @@ const personsReady = loadPersons().catch(() => []);
   api("/api/ops/status").then(st => { if (st.running) opWait().then(r => { toast((r && r.error) || "Fertig"); route(); }); }).catch(() => {});
   if (s && !s.items && fresh) location.hash = "#/einstellungen";
 })();
+
+
+// Hintergrundarbeiten (Einlesen, Bildinhalt/Heikel, Dokumente, Duplikate) immer sichtbar: links unten in der Seitenleiste.
+// Fragt alle 3 s, solange etwas läuft, sonst alle 15 s. Ein Klick führt zur passenden Seite.
+(function jobAnzeige() {
+  const box = $("#jobs");
+  if (!box) return;
+  const num = n => (n || 0).toLocaleString("de-DE");
+  let timer = null;
+  const tick = async () => {
+    let j = [];
+    try { j = (await api("/api/jobs")).jobs || []; } catch { /* Server gerade weg */ }
+    box.innerHTML = j.map(x => {
+      if (x.fehler) return `<a class="job fehler" href="${esc(x.seite)}"><b>${esc(x.titel)}</b><span>${esc(x.fehler)}</span></a>`;
+      const pct = x.total ? Math.min(100, Math.round(100 * x.done / x.total)) : 0;
+      const menge = x.id === "content-dl" ? (x.total ? `${Math.round(x.done / 1e6)} von ${Math.round(x.total / 1e6)} MB` : "")
+        : x.total ? `${num(x.done)} von ${num(x.total)}` : "";
+      return `<a class="job" href="${esc(x.seite)}"><b>${esc(x.titel)}</b>
+        <span>${menge}${x.total ? ` · ${pct} %` : ""}${x.eta ? ` · noch ca. ${fmtEta(x.eta)}` : ""}${x.text ? ` · ${esc(x.text)}` : ""}</span>
+        ${x.total ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</a>`;
+    }).join("");
+    clearTimeout(timer);
+    timer = setTimeout(tick, j.some(x => !x.fehler) ? 3000 : 15000);
+  };
+  tick();
+})();
+
+
+// Einstellungen › Version & Update: neueste Version von GitHub mit einem Klick (app/update.py)
+async function updateKarte(box, neu = false) {
+  if (!box || !box.isConnected) return;
+  let d;
+  try { d = await api("/api/update" + (neu ? "?neu=1" : "")); } catch {
+    if (box.dataset.warte) {  // Neustart nach dem Update: warten, bis FotoArchiv wieder antwortet
+      box.innerHTML = `<h2>Version &amp; Update</h2><p><b>FotoArchiv startet neu …</b></p>`;
+      const warte = async () => { try { await api("/api/ping"); location.reload(); } catch { setTimeout(warte, 1500); } };
+      return void setTimeout(warte, 1500);
+    }
+    box.innerHTML = `<h2>Version &amp; Update</h2><p class="muted">Nicht abrufbar.</p>`; return;
+  }
+  const j = d.job || {};
+  const pct = j.total ? Math.min(100, Math.round(100 * j.done / j.total)) : 0;
+  let inhalt;
+  if (j.running || j.fertig) {
+    inhalt = `<p><b>${esc(j.phase || "Update läuft …")}</b>${j.total && j.phase && j.phase.startsWith("Lädt") ? ` ${Math.round(j.done / 1e6)} von ${Math.round(j.total / 1e6)} MB` : ""}</p>
+      ${j.total ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}<p class="muted">Deine Fotos, Alben, Personen und Einstellungen bleiben, wie sie sind.</p>`;
+  } else if (d.entwickler) {
+    inhalt = `<p>Version ${esc(d.version)} · Entwicklerkopie – Updates hier über Git.</p>`;
+  } else if (d.fehler) {
+    inhalt = `<p>Version ${esc(d.version)}</p><p class="muted">${esc(d.fehler)}</p><button id="updchk">Erneut prüfen</button>`;
+  } else if (d.verfuegbar) {
+    const mb = d.groesse ? ` (${Math.round(d.groesse / 1e6)} MB)` : "";
+    inhalt = `<p>Installiert: ${esc(d.version)} · <b>Neu: ${esc(d.name || d.neu)}</b></p>
+      ${d.notizen ? `<details><summary>Was ist neu?</summary><pre style="white-space:pre-wrap;font:inherit">${esc(d.notizen)}</pre></details>` : ""}
+      ${j.error ? `<p class="jobfehler">${esc(j.error)}</p>` : ""}
+      <p class="muted">Lädt die neue Version${mb}, spielt sie ein und startet FotoArchiv neu. Fotos, Katalog, Alben, Personen und Einstellungen bleiben unverändert; die bisherige Programmversion wird im Ordner „.update“ aufgehoben.</p>
+      <button id="updgo" class="primary">Update laden &amp; installieren</button>`;
+  } else {
+    inhalt = `<p>Version ${esc(d.version)} – das ist die neueste.</p><button id="updchk">Erneut prüfen</button>`;
+  }
+  box.innerHTML = `<h2>Version &amp; Update</h2>${inhalt}`;
+  const c = $("#updchk", box), g = $("#updgo", box);
+  if (c) c.onclick = () => updateKarte(box, true);
+  if (g) g.onclick = async () => {
+    if (!await confirmBox("Jetzt auf " + (d.name || d.neu) + " aktualisieren? FotoArchiv startet danach neu.")) return;
+    g.disabled = true;
+    const r = await api("/api/update/start", {});
+    if (!r.ok) { toast(r.error || "Update nicht möglich", 6000); g.disabled = false; return; }
+    updateKarte(box);
+  };
+  if (j.running || j.fertig) {
+    box.dataset.warte = "1";
+    if (j.fertig) {  // Server startet neu: warten, bis er wieder antwortet, dann Seite neu laden
+      const warte = async () => { try { await api("/api/ping"); location.reload(); } catch { setTimeout(warte, 1500); } };
+      setTimeout(warte, 3000);
+    } else setTimeout(() => updateKarte(box), 1500);
+  }
+}
