@@ -17,7 +17,7 @@ PAKET = os.path.join(BASE, "tools", "paket")
 # Werkzeuge, die nur für die eigene Platte gedacht sind, bleiben draußen
 SKIP_TOOLS = {"transcode_list.py", "transcode_apply.py", "dups_identisch.py", "paket", "__pycache__"}
 # Nur lokale Erweiterungen: nicht ins Paket
-SKIP_APP = ("farm.py",)
+SKIP_APP = ("farm.py", "_lokal_*")  # _lokal_*: private Prüfseiten, nie ins Paket
 EXEC = ("FotoArchiv starten (Mac).command", "FotoArchiv.app/Contents/MacOS/FotoArchiv")
 
 CMD_SHORTCUT = r"""@echo off

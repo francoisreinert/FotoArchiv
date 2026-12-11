@@ -29,6 +29,41 @@ def targets():
     return out
 
 
+def overview(con, shared):
+    """Für die Import-Seite: je Album (geteilt laut Fotos-App oder eingeschaltet) Schalter, Ordner und Zähler."""
+    tg = targets()
+    ids = [x["id"] for x in shared] + [a for a in tg if a not in {x["id"] for x in shared}]
+    has = con.execute("SELECT 1 FROM sqlite_master WHERE name='album_post'").fetchone()
+    out = []
+    for aid in ids:
+        r = con.execute("SELECT name FROM albums WHERE id=?", (aid,)).fetchone()
+        if not r:
+            continue
+        n = dict(con.execute("SELECT state, COUNT(*) FROM album_post WHERE album_id=? GROUP BY state", (aid,)).fetchall()) if has else {}
+        out.append({"id": aid, "name": r[0], "on": aid in tg, "ordner": os.path.basename(tg.get(aid, "")),
+                    "wartet": n.get("wartet", 0), "bereit": n.get("bereit", 0), "gepostet": n.get("gepostet", 0),
+                    "fehler": sum(v for k, v in n.items() if k.startswith("fehler"))})
+    return out
+
+
+def switch(con, aid, on):
+    """Bereitlegen für dieses Album ein-/ausschalten. Schon bereitliegende Dateien bleiben liegen."""
+    cfg = common.load_config()
+    posts = dict(cfg.get("album_post") or {})
+    if on:
+        r = con.execute("SELECT name FROM albums WHERE id=?", (aid,)).fetchone()
+        if not r:
+            return False
+        name = "".join(c for c in r[0] if c.isalnum() or c in " -_").strip()[:60] or "Album"
+        if str(aid) not in posts:
+            posts[str(aid)] = name if name not in posts.values() else "%s %d" % (name, aid)
+    else:
+        posts.pop(str(aid), None)
+    cfg["album_post"] = posts
+    common.save_config(cfg)
+    return True
+
+
 def available():
     return sys.platform == "darwin" and os.path.isdir(os.path.dirname(ROOT))
 

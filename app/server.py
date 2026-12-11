@@ -2155,6 +2155,7 @@ def r_stats(h, p):
 # ---------------------------------------------------------------- Import ----
 
 def r_import_status(h, p):
+    import albumpost
     import importer
     import macalben
 
@@ -2162,7 +2163,8 @@ def r_import_status(h, p):
         return h.send_json({"expired": [a["label"] for a in importer.accounts()
                                         if (a.get("last_error") or "") == importer.LOGIN_EXPIRED]})
     h.send_json({"job": importer.JOB.snapshot(), "accounts": importer.accounts(), "icloud_auto_hours": importer.auto_hours(),
-                 "mac_shared": {"on": macalben.enabled()} | macalben.STATE if sys.platform == "darwin" else None,
+                 "mac_shared": {"on": macalben.enabled()} | macalben.STATE | {"posten": albumpost.overview(db(), macalben.STATE["albums"])}
+                 if sys.platform == "darwin" else None,
                  "sources": [{"source": r[0], "imported": r[1], "existing": r[2], "last": r[3]} for r in db().execute(
                      "SELECT source, SUM(status='imported'), SUM(status='exists'), MAX(at) FROM imports GROUP BY source")]})
 
@@ -2237,6 +2239,10 @@ def r_icloudsync_action(h, p):
         cfg["mac_shared_albums"] = bool(b.get("on"))
         common.save_config(cfg)
         return h.send_json({"ok": True})
+    if a == "album_post":  # von Hand ins Album Gelegtes fürs geteilte Album bereitlegen (albumpost.py)
+        import albumpost
+
+        return h.send_json({"ok": albumpost.switch(db(), int(b["album"]), bool(b.get("on")))})
     if a == "shared_now":
         return h.send_json({"ok": True, "started": icloudsync.import_shared(force=True)})
     if a == "run":

@@ -1403,7 +1403,6 @@ const routes = {
         Neue Dateien landen in <b>Bilder/Jahr</b> mit dem Stichwort „iCloud …“.</p>
         <div id="accs"></div>
         <label id="ic-auto" hidden style="margin-top:8px"></label>
-        <div id="ic-mac" hidden style="margin-top:8px"></div>
         <details style="margin-top:10px"><summary style="cursor:pointer">iCloud-Konto hinzufügen</summary>
           <div class="form">
             <label>Name</label><input type="text" id="ic-label" placeholder="z. B. Anna">
@@ -1418,6 +1417,23 @@ const routes = {
           <p class="help">Das Passwort wird nur zur Anmeldung an Apple geschickt und <b>nicht gespeichert</b>. Apple schickt danach einen Code auf ein Gerät
           des Kontos (beim Konto einer anderen Person also auf deren iPhone). Die Anmeldung hält dann meist 1–2 Monate, danach einfach neu anmelden.
           Funktioniert nur, wenn in den iCloud-Einstellungen „Auf iCloud-Daten im Web zugreifen“ an und „Erweiterter Datenschutz“ aus ist.</p>
+        </details>
+      </div>
+      <div class="card" data-fold="geteilt"><h2>Geteilte Alben</h2>
+        <p class="help"><b>Volle Auflösung kommt nur vom Teilenden.</b> Apple verkleinert alles, was in einem geteilten Album liegt. Verbinde deshalb
+        oben unter „iCloud Fotos“ das Konto der Person, die die Fotos geteilt hat – dann holt FotoArchiv ihre Originale.</p>
+        <p class="help"><b>Zurück geht es nicht von selbst.</b> Legst du in FotoArchiv ein Foto in ein Album, erscheint es nicht automatisch im geteilten
+        Album auf dem Handy. Dafür das Foto selbst hochladen: exportieren und in der Fotos-App (iPhone, Mac oder icloud.com) ins geteilte Album legen.</p>
+        <div id="ic-mac" hidden style="margin-top:8px"></div>
+        <details style="margin-top:10px"><summary style="cursor:pointer">Automatisch teilen mit Mac und iPhone</summary>
+          <div class="help">Apple lässt Programme am Mac nicht in geteilte Alben schreiben. Deshalb arbeiten zwei Teile zusammen:
+          <ol>
+            <li>FotoArchiv: oben das Album unter „Zum Teilen bereitlegen“ einschalten. Was du danach in FotoArchiv von Hand in dieses Album legst, landet als Kopie
+              im genannten Ordner in iCloud Drive. Private und als heikel bestätigte Fotos nie.</li>
+            <li>iPhone: in der App „Kurzbefehle“ einen Kurzbefehl anlegen, der den Ordner liest, jede Datei ins geteilte Album postet und sie danach aus dem Ordner
+              löscht. Als Automation zu einer festen Uhrzeit läuft er von selbst.</li>
+          </ol>
+          FotoArchiv zählt eine Datei als abgeholt, sobald sie aus dem Ordner verschwunden ist. Ein anderer Dienst ist dafür nicht nötig.</div>
         </details>
       </div>
       <div class="card" id="icl" data-fold="iclback"><h2>Nach iCloud zurück & geteilte Alben <small class="muted">über „iCloud für Windows“</small></h2>
@@ -1576,9 +1592,17 @@ const routes = {
       const mac = $("#ic-mac", page), ms = s.mac_shared;
       if (ms && mac.dataset.v !== JSON.stringify(ms)) {
         mac.dataset.v = JSON.stringify(ms); mac.hidden = false;
-        mac.innerHTML = `<label><input type="checkbox"${ms.on ? " checked" : ""}> Geteilte Alben der Fotos-App gleichnamigen Alben zuordnen (stündlich, nur lesend)</label>
-          ${ms.on ? `<div class="help">${ms.error ? `<span class="srcbad">${esc(ms.error)}</span>` : ms.last ? `Stand ${esc(ms.last.slice(11, 16))}: ${ms.albums.length ? ms.albums.map(x => `<span>${esc(x.name)}: ${x.soll.toLocaleString("de-DE")} Fotos geteilt, ${x.fehlt.toLocaleString("de-DE")} fehlen noch im Archiv</span>`).join(" · ") : "kein gleichnamiges Album gefunden"}` : "wird gleich abgeglichen"}</div>` : ""}`;
-        $("input", mac).onchange = e => api("/api/icloudsync", { action: "mac_shared", on: e.target.checked });
+        const n = x => (x || 0).toLocaleString("de-DE");
+        mac.innerHTML = `<h3>Auf diesem Mac</h3>
+          <label><input type="checkbox" id="ms-on"${ms.on ? " checked" : ""}> Geteilte Alben der Fotos-App gleichnamigen Alben zuordnen (stündlich, nur lesend)</label>
+          ${ms.error ? `<div class="help srcbad">${esc(ms.error)}</div>` : ms.on && !ms.last ? `<div class="help">wird gleich abgeglichen</div>` : ms.on ? `<div class="help">Stand ${esc(ms.last.slice(11, 16))}</div>` : ""}
+          ${ms.on && ms.last && !ms.albums.length ? `<div class="help">Kein geteiltes Album mit gleichem Namen gefunden.</div>` : ""}
+          ${ms.on ? ms.albums.map(x => `<div class="acc"><b>${esc(x.name)}</b><span class="muted">${n(x.soll)} geteilt, ${n(x.fehlt)} fehlen noch im Archiv</span></div>`).join("") : ""}
+          ${(ms.posten || []).length ? `<h3 style="margin-top:14px">Zum Teilen bereitlegen</h3>` + ms.posten.map(x => `<div class="acc"><label><input type="checkbox" data-post="${x.id}"${x.on ? " checked" : ""}> <b>${esc(x.name)}</b></label>
+            ${x.on ? `<span class="muted">Ordner: iCloud Drive › FotoArchiv › ${esc(x.ordner)}</span>` : ""}
+            ${x.on ? `<span class="muted">${n(x.wartet + x.bereit)} warten, ${n(x.gepostet)} abgeholt${x.fehler ? `, ${n(x.fehler)} Fehler` : ""}</span>` : ""}</div>`).join("") : ""}`;
+        $("#ms-on", mac).onchange = async e => { await api("/api/icloudsync", { action: "mac_shared", on: e.target.checked }); refresh(); };
+        $$("[data-post]", mac).forEach(c => c.onchange = async () => { await api("/api/icloudsync", { action: "album_post", album: +c.dataset.post, on: c.checked }); refresh(); });
       }
       const accKey = JSON.stringify([s.accounts.map(a => ({ ...a, next: a.next && a.next > new Date(Date.now() - new Date().getTimezoneOffset() * 60000 + 30000).toISOString() ? a.next : "" })), j.running]);
       if (accKey !== refresh.accKey) {
@@ -3806,6 +3830,7 @@ const FOLD_HELP = {
   inbox: "Dateien einfach in einen Ordner legen – FotoArchiv holt sie von selbst ab.",
   zip: "Einmalig einen Ordner, eine SD-Karte oder ZIP-Dateien (z. B. Google Takeout) übernehmen.",
   icloud: "Fotos aus einem oder mehreren iCloud-Konten herunterladen.",
+  geteilt: "Warum Originale vom Teilenden kommen und wie Fotos zurück ins geteilte Album gelangen.",
   iclback: "Fotos aus dem Archiv wieder nach iCloud hochladen und geteilte Alben holen (Windows).",
   hist: "Was bisher importiert wurde.",
   root: "Wo deine Fotos liegen.",

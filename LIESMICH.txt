@@ -342,6 +342,10 @@ NEUE FOTOS HINZUFÜGEN (Menü "Import")
            iCloud Fotos, Abstand einstellbar oder aus). Ist die Anmeldung abgelaufen, steht es beim Konto.
            Wie weit der Abruf ist, steht immer links unten in der Seitenleiste: während er läuft mit Menge,
            Restzeit und gerade geladener Datei, sonst der letzte Stand je Konto und der nächste Abruf.
+           Geteilte ALBEN: Apple verkleinert die Bilder darin. Volle Auflösung gibt es nur über das Konto der
+           Person, die geteilt hat – dieses Konto hier verbinden. Von FotoArchiv zurück ins geteilte Album geht
+           nichts von selbst: Fotos dafür selbst hochladen (Import › Geteilte Alben erklärt auch den Weg über
+           Mac + iPhone-Kurzbefehl).
            Geteilte ALBEN holt dieser Abruf nicht. Auf dem Mac kann FotoArchiv aber stündlich in der Fotos-App
            nachsehen (Import › iCloud Fotos einschalten), was in geteilten Alben liegt, und ordnet Fotos, die schon im Archiv sind, dem gleichnamigen Album zu.
            Voraussetzung im iCloud-Konto: "Auf iCloud-Daten im Web zugreifen" an,
