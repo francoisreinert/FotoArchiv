@@ -1402,6 +1402,8 @@ const routes = {
         Was schon auf der Platte liegt, wird anhand von Name, Größe, Aufnahmezeit und Bildmaßen erkannt und gar nicht erst heruntergeladen.
         Neue Dateien landen in <b>Bilder/Jahr</b> mit dem Stichwort „iCloud …“.</p>
         <div id="accs"></div>
+        <label id="ic-auto" hidden style="margin-top:8px"></label>
+        <div id="ic-mac" hidden style="margin-top:8px"></div>
         <details style="margin-top:10px"><summary style="cursor:pointer">iCloud-Konto hinzufügen</summary>
           <div class="form">
             <label>Name</label><input type="text" id="ic-label" placeholder="z. B. Anna">
@@ -1528,7 +1530,7 @@ const routes = {
           ? "Apple hat den Code an die Geräte des Kontos geschickt (iPhone, iPad, Mac – erscheint als Hinweis „Anmeldeanfrage“, dort „Erlauben“ tippen). Nichts gekommen? „Code erneut senden“ oder per SMS."
           : "Der Code konnte nicht automatisch angefordert werden – bitte „Code per SMS“ wählen.";
         $("#ic-code", page).focus();
-      } else if (r.status === "ok") { toast("Angemeldet"); refresh(); }
+      } else if (r.status === "ok") { toast("Angemeldet"); refresh(); icloudWarn(); }
       else toast(r.error || "Anmeldung fehlgeschlagen", 6000);
     };
     $("#ic-again", page).onclick = async () => {
@@ -1537,7 +1539,7 @@ const routes = {
     };
     $("#ic-ok", page).onclick = async () => {
       const r = await api("/api/icloud/code", { id: codeFor, code: $("#ic-code", page).value });
-      if (r.status === "ok") { toast("Angemeldet"); $$(".ic-code", page).forEach(x => (x.hidden = true)); $("#ic-code", page).value = ""; refresh(); }
+      if (r.status === "ok") { toast("Angemeldet"); $$(".ic-code", page).forEach(x => (x.hidden = true)); $("#ic-code", page).value = ""; refresh(); icloudWarn(); }
       else toast(r.error || "Code falsch", 6000);
     };
     let timer = null;
@@ -1550,7 +1552,7 @@ const routes = {
       if (!card.hidden) {
         const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
         card.innerHTML = `<h2>${esc(j.title)} ${j.running ? "" : "– beendet"}</h2>
-          ${j.running ? `<p><b>${esc(j.phase)}</b> ${j.total ? `${j.done.toLocaleString("de-DE")} / ${j.total.toLocaleString("de-DE")}` : ""}</p><div class="progress"><i style="width:${pct}%"></i></div>` : ""}
+          ${j.running ? `<p><b>${esc(j.phase)}</b> ${!j.total && j.done ? `<span>${j.done.toLocaleString("de-DE")} geprüft</span>` : ""}${j.total ? `${j.done.toLocaleString("de-DE")} / ${j.total.toLocaleString("de-DE")}` : ""}</p>${j.total ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ""}${j.now ? `<p class="muted">Lädt: ${esc(j.now.name)}${j.now.total > 2e6 ? ` · ${Math.round(j.now.done / 1e6)} von ${Math.round(j.now.total / 1e6)} MB` : ""}</p>` : ""}` : ""}
           <div class="stats"><div><b>${j.new.toLocaleString("de-DE")}</b><small>neu</small></div><div><b>${j.existing.toLocaleString("de-DE")}</b><small>schon vorhanden</small></div>
           <div><b>${(j.bytes / 1e9).toFixed(2).replace(".", ",")} GB</b><small>kopiert</small></div><div><b>${j.errors}</b><small>Fehler</small></div></div>
           ${j.message ? `<p>${esc(j.message)}</p>` : ""}${j.running ? `<button id="jstop">Abbrechen</button>` : ""}
@@ -1559,25 +1561,54 @@ const routes = {
         if (st) st.onclick = () => api("/api/import/stop", {});
       }
       // Kontoliste nur neu zeichnen, wenn sich etwas ändert (sonst gingen Eingaben verloren)
-      const accKey = JSON.stringify([s.accounts, j.running]);
+      if (refresh.wasRunning && !j.running) {
+        icloudWarn();
+        if (/^Anmeldung abgelaufen/.test(j.message)) toast("⚠ " + j.message, 10000);
+      }
+      refresh.wasRunning = j.running;
+      const au = $("#ic-auto", page);
+      if (s.icloud_auto_hours != null && s.accounts.length && au.dataset.v !== String(s.icloud_auto_hours)) {
+        au.dataset.v = s.icloud_auto_hours; au.hidden = false;
+        const opts = [...new Set([0, 1, 3, 6, 12, 24, s.icloud_auto_hours])].sort((x, y) => x - y);
+        au.innerHTML = `Alle Konten automatisch abrufen: <select>${opts.map(x => `<option value="${x}"${x === s.icloud_auto_hours ? " selected" : ""}>${x ? (x === 1 ? "jede Stunde" : `alle ${x} Stunden`) : "aus"}</option>`).join("")}</select>`;
+        $("select", au).onchange = async e => { await api("/api/icloudsync", { action: "auto", hours: +e.target.value }); au.dataset.v = e.target.value; };
+      }
+      const mac = $("#ic-mac", page), ms = s.mac_shared;
+      if (ms && mac.dataset.v !== JSON.stringify(ms)) {
+        mac.dataset.v = JSON.stringify(ms); mac.hidden = false;
+        mac.innerHTML = `<label><input type="checkbox"${ms.on ? " checked" : ""}> Geteilte Alben der Fotos-App gleichnamigen Alben zuordnen (stündlich, nur lesend)</label>
+          ${ms.on ? `<div class="help">${ms.error ? `<span class="srcbad">${esc(ms.error)}</span>` : ms.last ? `Stand ${esc(ms.last.slice(11, 16))}: ${ms.albums.length ? ms.albums.map(x => `<span>${esc(x.name)}: ${x.soll.toLocaleString("de-DE")} Fotos geteilt, ${x.fehlt.toLocaleString("de-DE")} fehlen noch im Archiv</span>`).join(" · ") : "kein gleichnamiges Album gefunden"}` : "wird gleich abgeglichen"}</div>` : ""}`;
+        $("input", mac).onchange = e => api("/api/icloudsync", { action: "mac_shared", on: e.target.checked });
+      }
+      const accKey = JSON.stringify([s.accounts.map(a => ({ ...a, next: a.next && a.next > new Date(Date.now() - new Date().getTimezoneOffset() * 60000 + 30000).toISOString() ? a.next : "" })), j.running]);
       if (accKey !== refresh.accKey) {
       refresh.accKey = accKey;
       $("#accs", page).innerHTML = s.accounts.map(a => `<div class="acc" data-id="${esc(a.id)}"><b>${esc(a.label)}</b><span class="muted">${esc(a.apple_id)}</span>
         <span class="muted">zuletzt geholt: ${a.last_run ? esc(a.last_run.replace("T", " ").slice(0, 16)) : "noch nie"}</span>
+        ${a.last_new != null ? `<span class="muted">${a.last_new.toLocaleString("de-DE")} neu, ${(a.last_checked || 0).toLocaleString("de-DE")} geprüft${a.last_errors ? `, ${a.last_errors} Fehler` : ""}</span>` : ""}
+        ${a.next && !j.running ? `<span class="muted">nächster Abruf gegen ${esc(a.next.slice(11, 16))}</span>` : ""}
         ${j.running && j.title.startsWith("iCloud: " + a.label) ? `<span class="srcok">läuft …</span>`
-          : a.last_error && a.last_try ? `<span class="srcbad" title="${esc(a.last_error)}">Versuch ${esc(a.last_try.replace("T", " ").slice(0, 16))} fehlgeschlagen</span>` : ""}<span style="flex:1"></span>
+          : a.last_error && a.last_try ? `<span class="srcbad" title="${esc(a.last_error)}">Versuch ${esc(a.last_try.replace("T", " ").slice(0, 16))} ${/^Anmeldung abgelaufen/.test(a.last_error) ? "– bitte neu anmelden" : "fehlgeschlagen"}</span>` : ""}<span style="flex:1"></span>
         ${a.last_run ? "" : `<label class="muted">ab <input type="date" class="since" value="${esc(a.since || "")}"></label>`}
         <button class="primary run" ${j.running ? "disabled" : ""} title="Sieht nur nach, was seit dem letzten Mal dazugekommen ist">Neue holen</button>
         <button class="full" ${j.running ? "disabled" : ""} title="Ganze iCloud-Bibliothek durchsehen – findet auch alte Fotos, die erst später in iCloud kamen (läuft automatisch alle 30 Tage${a.last_full ? ", zuletzt " + esc(a.last_full.slice(0, 10)) : ""})">Voller Abgleich</button>
+        ${/^Anmeldung abgelaufen/.test(a.last_error || "") ? `<button class="primary relogin">Neu anmelden</button>` : ""}
         <button class="rm danger">Entfernen</button></div>`).join("")
         || `<p class="muted">Noch kein iCloud-Konto verbunden.</p>`;
       $$(".acc", $("#accs", page)).forEach(el => {  // nur die Konten – „Bisherige Importe“ nutzt dieselbe Klasse
         const go = full => async () => {
           const since = $(".since", el) ? $(".since", el).value : "";
           const r = await api("/api/icloud/run", { id: el.dataset.id, since, full });
+          refresh.wasRunning = !r.error;
           if (r.error) toast(r.error); else refresh();
         };
         $(".run", el).onclick = go(false);
+        if ($(".relogin", el)) $(".relogin", el).onclick = () => {
+          const a = s.accounts.find(x => x.id === el.dataset.id);
+          $("#ic-label", page).value = a.label; $("#ic-id", page).value = a.apple_id;
+          $("#ic-id", page).closest("details").open = true;
+          $("#ic-pw", page).focus();
+        };
         $(".full", el).onclick = go(true);
         $(".rm", el).onclick = async () => {
           if (!await confirmBox("Konto entfernen? Bereits importierte Fotos bleiben natürlich auf der Platte.")) return;
@@ -3722,6 +3753,17 @@ async function route() {
   }
 }
 window.addEventListener("hashchange", route);
+// Abgelaufene iCloud-Anmeldung: roter Hinweis oben, auf jeder Seite
+async function icloudWarn() {
+  try {
+    const x = (await api("/api/import/status?kurz=1")).expired || [];
+    const el = $("#icwarn");
+    el.hidden = !x.length;
+    el.textContent = x.length ? `⚠ iCloud-Anmeldung abgelaufen: ${x.join(", ")} – neu anmelden` : "";
+  } catch { /* alter Server oder gerade nicht erreichbar */ }
+}
+icloudWarn();
+setInterval(icloudWarn, 60000);
 
 // Seitenleiste: Gruppe „Einstellungen“ auf-/zuklappen (gemerkt)
 try { if (localStorage.getItem("fa_navset") === "1") $("#navset").classList.add("open"); } catch { /* egal */ }
@@ -3831,11 +3873,22 @@ const personsReady = loadPersons().catch(() => []);
   const box = $("#jobs");
   if (!box) return;
   const num = n => (n || 0).toLocaleString("de-DE");
-  let timer = null;
+  let timer = null, letzte = null;
+  const importText = x => [x.total ? "" : x.phase, !x.total && x.done ? `${num(x.done)} geprüft` : "", `${num(x.neu)} neu`,
+    x.fehlerzahl ? `${num(x.fehlerzahl)} Fehler` : "",
+    x.datei ? `lädt ${x.datei.name}${x.datei.total > 2e6 ? ` (${Math.round(x.datei.done / 1e6)} von ${Math.round(x.datei.total / 1e6)} MB)` : ""}` : ""].filter(Boolean).join(" · ");
   const tick = async () => {
-    let j = [];
-    try { j = (await api("/api/jobs")).jobs || []; } catch { /* Server gerade weg */ }
+    let j = [], d = {};
+    try { d = await api("/api/jobs"); j = d.jobs || []; } catch { /* Server gerade weg */ }
+    if (d.jobs) {  // Import gerade fertig geworden: melden, wenn etwas dazukam oder schiefging
+      const at = d.ende ? d.ende.at : 0;
+      if (letzte != null && at > letzte && d.ende.zeigen) toast(`${d.ende.titel} – ${d.ende.text}`, 8000);
+      if (at || letzte == null) letzte = at;
+    }
     box.innerHTML = j.map(x => {
+      if (x.info) return `<a class="job" href="${esc(x.seite)}"><b>☁ iCloud</b>${x.info.map(a =>
+        `<span style="display:block">${esc(a.name)}: Stand ${esc(a.wann)}${a.neu != null ? `, ${num(a.neu)} neu` : ""}${a.next ? ` · nächster ${esc(a.next)}` : ""}</span>`).join("")}</a>`;
+      if (x.id === "import") x.text = importText(x);
       if (x.fehler) return `<a class="job fehler" href="${esc(x.seite)}"><b>${esc(x.titel)}</b><span>${esc(x.fehler)}</span></a>`;
       const pct = x.total ? Math.min(100, Math.round(100 * x.done / x.total)) : 0;
       const menge = x.id === "content-dl" ? (x.total ? `${Math.round(x.done / 1e6)} von ${Math.round(x.total / 1e6)} MB` : "")
@@ -3845,7 +3898,7 @@ const personsReady = loadPersons().catch(() => []);
         ${x.total ? `<div class="pbar"><i style="width:${pct}%"></i></div>` : ""}</a>`;
     }).join("");
     clearTimeout(timer);
-    timer = setTimeout(tick, j.some(x => !x.fehler) ? 3000 : 15000);
+    timer = setTimeout(tick, j.some(x => !x.fehler && !x.info) ? 3000 : 15000);
   };
   tick();
 })();

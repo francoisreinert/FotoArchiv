@@ -54,6 +54,9 @@ class Job:
         self.message = ""
         self.log = []
         self.finished = None
+        self.started = time.time()
+        self.acc = None      # Konto-ID beim iCloud-Abruf
+        self.now = None      # laufender Download: {"name", "done", "total"}
 
     def note(self, msg):
         with self.lock:
@@ -63,7 +66,7 @@ class Job:
     def snapshot(self):
         with self.lock:
             return {k: getattr(self, k) for k in ("running", "title", "phase", "done", "total", "new", "existing",
-                                                  "errors", "bytes", "message", "finished")} | {"log": self.log[-15:]}
+                                                  "errors", "bytes", "message", "finished", "started", "acc", "now")} | {"log": self.log[-15:]}
 
 
 JOB = Job()
@@ -609,6 +612,7 @@ def accounts():
     for a in _accounts():
         a = dict(a)
         a["connected"] = a["id"] in _sessions
+        a["next"] = next_run(a)
         out.append(a)
     return out
 
@@ -729,14 +733,21 @@ def submit_code(acc_id, code):
 
 
 def _connect(acc):
-    """Gespeicherte Sitzung nutzen (hält meist 1–2 Monate)."""
+    """Gespeicherte Sitzung nutzen (hält meist 1–2 Monate). None = Anmeldung abgelaufen; kein Netz/Apple gestört = Ausnahme."""
     api = _sessions.get(acc["id"])
     if api is not None:
-        return api
-    try:
-        api = _service(acc["id"], acc["apple_id"], None)
-    except Exception:
+        try:  # läuft FotoArchiv wochenlang, kann die Sitzung inzwischen abgelaufen sein (ohne Passwort: nur Prüfung)
+            api.data = {}
+            api.password_provider = lambda: None
+            api.authenticate()
+        except Exception:
+            _sessions.pop(acc["id"], None)
+            raise
+        if api.data and not api.requires_2fa:
+            return api
+        _sessions.pop(acc["id"], None)
         return None
+    api = _service(acc["id"], acc["apple_id"], None)
     if not api.data or api.requires_2fa:
         return None
     _sessions[acc["id"]] = api
@@ -750,6 +761,18 @@ def remove_account(acc_id):
     shutil.rmtree(os.path.join(ICLOUD_DIR, acc_id), ignore_errors=True)
 
 
+def next_run(a):
+    """Wann der automatische Abruf dieses Kontos wieder dran ist (None = aus oder noch nie abgerufen)."""
+    last, hours = max(a.get("last_try") or "", a.get("last_run") or ""), auto_hours()
+    if not last or not hours:
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(last) + datetime.timedelta(hours=hours)
+    except ValueError:
+        return None
+    return max(t, datetime.datetime.now()).isoformat(timespec="seconds")
+
+
 def _mark_try(acc_id, started, error, since, ok, full=False):
     """Letzten Versuch am Konto vermerken (die Import-Seite zeigt ihn sofort an)."""
     accs = _accounts()
@@ -759,6 +782,7 @@ def _mark_try(acc_id, started, error, since, ok, full=False):
             a["last_error"] = error
             if ok:
                 a["last_run"] = started
+                a["last_new"], a["last_checked"], a["last_errors"] = JOB.new, JOB.done, JOB.errors
                 if full:
                     a["last_full"] = started
                 if since:
@@ -784,6 +808,7 @@ def run_icloud(acc_id, since=None, full=False):
         return
     JOB.reset("iCloud: " + acc["label"])
     JOB.running = True
+    JOB.acc = acc_id
     now = datetime.datetime.now()
     last_full = acc.get("last_full") or (None if not acc.get("last_run") else acc.get("last_run"))
     if not full and (not last_full or since or
@@ -802,6 +827,8 @@ def run_icloud(acc_id, since=None, full=False):
         if api is None:
             JOB.message = "Anmeldung abgelaufen – bitte bei „%s“ neu anmelden." % acc["label"]
             JOB.errors += 1
+            _mark_try(acc_id, started, LOGIN_EXPIRED, None, ok=False)
+            icloud_log(acc["apple_id"], LOGIN_EXPIRED)
             return
         # Apple meldet zeitweise „has not finished indexing yet“, obwohl es kurz danach geht – ein paar Mal nachfassen
         for attempt in range(6):
@@ -827,10 +854,12 @@ def run_icloud(acc_id, since=None, full=False):
             JOB.phase = ("Abgleich " if full else "Neues suchen: ") + ("geteilte Bibliothek" if shared else "eigene Bibliothek") \
                 + (" – geladen wird nur Neues" if full else "")
             try:
-                JOB.total += len(album)
+                n = len(album)
             except Exception:
-                pass
-            JOB.note("%s: %s Einträge" % ("Geteilte Bibliothek" if shared else "Eigene Bibliothek", JOB.total))
+                n = 0
+            if full:   # sonst wird nur das Neueste angesehen – „616 von 69.399“ sähe nach Abbruch aus
+                JOB.total += n
+            JOB.note("%s: %s Einträge" % ("Geteilte Bibliothek" if shared else "Eigene Bibliothek", n or "?"))
             last_commit = time.time()
             old_run = 0
             for asset in album:
@@ -862,7 +891,9 @@ def run_icloud(acc_id, since=None, full=False):
                     last_commit = time.time()
             con.commit()
         _mark_try(acc_id, started, None, since, ok=not JOB.stop, full=full)
-        JOB.message = "Fertig: %d neu geholt, %d schon vorhanden" % (JOB.new, JOB.existing)
+        JOB.message = ("Abgebrochen: " if JOB.stop else "Fertig: ") + "%d neu geholt, %d schon vorhanden" % (JOB.new, JOB.existing)
+        if JOB.errors:
+            JOB.message += ", %d Fehler" % JOB.errors
         JOB.note(JOB.message)
     except Exception as ex:
         msg = str(ex)
@@ -905,6 +936,7 @@ def _icloud_asset(api, asset, ledger, lib, tag, since_dt, AssetItemType, AssetVe
     _check_space(ver.size)
     ext = os.path.splitext(name)[1] or "." + asset.item_type_extension.lower()
     os.makedirs(TMP_DIR, exist_ok=True)
+    JOB.now = {"name": name, "done": 0, "total": ver.size or 0}
     fd, tmp = tempfile.mkstemp(suffix=ext, prefix="fa_icloud_", dir=TMP_DIR)
     try:
         with os.fdopen(fd, "wb") as out:
@@ -913,6 +945,7 @@ def _icloud_asset(api, asset, ledger, lib, tag, since_dt, AssetItemType, AssetVe
                 if JOB.stop:
                     raise InterruptedError("abgebrochen")
                 out.write(chunk)
+                JOB.now["done"] += len(chunk)
         try:
             m = file_meta(tmp, kind)
         except Exception:
@@ -935,8 +968,71 @@ def _icloud_asset(api, asset, ledger, lib, tag, since_dt, AssetItemType, AssetVe
         if JOB.new <= 30 or JOB.new % 50 == 0:
             JOB.note("Neu: %s → %s" % (name, rel.rsplit("/", 1)[0]))
     finally:
+        JOB.now = None
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+# --------------------------------------------- iCloud automatisch abrufen ----
+
+LOGIN_EXPIRED = "Anmeldung abgelaufen – bitte neu anmelden"
+AUTO_HOURS = 6       # Abstand je Konto (config "icloud_auto_hours", 0 = aus)
+AUTO_CHECK = 600     # so oft wird nachgesehen, ob ein Konto dran ist
+
+
+def auto_hours():
+    try:
+        return max(0.0, float(common.load_config().get("icloud_auto_hours", AUTO_HOURS)))
+    except (TypeError, ValueError):
+        return float(AUTO_HOURS)
+
+
+def auto_due(now=None):
+    """Konto-ID, das am längsten nicht abgerufen wurde und wieder dran ist (sonst None)."""
+    hours = auto_hours()
+    if not hours:
+        return None
+    now = now or datetime.datetime.now()
+    due = []
+    for a in _accounts():
+        if a["id"] in _pending:   # wartet gerade auf den Bestätigungscode
+            continue
+        last = max(a.get("last_try") or "", a.get("last_run") or "")
+        try:
+            if last and now - datetime.datetime.fromisoformat(last) < datetime.timedelta(hours=hours):
+                continue
+        except ValueError:
+            pass
+        due.append((last, a["id"]))
+    return min(due)[1] if due else None
+
+
+def auto_check():
+    import indexer
+
+    if JOB.running or indexer.PROGRESS.running:
+        return None
+    acc_id = auto_due()
+    return acc_id if acc_id and start(run_icloud, acc_id) else None
+
+
+def auto_loop():
+    time.sleep(90)
+    while True:
+        try:
+            started = auto_check()
+            if not started and not JOB.running and common.load_config().get("place_albums"):
+                import ortsalben
+
+                con = connect()
+                try:
+                    ortsalben.apply(con)
+                finally:
+                    con.close()
+        except Exception as ex:
+            started = None
+            print(" iCloud-Abruf:", ex)
+        time.sleep(60 if started else AUTO_CHECK)   # gleich nach dem nächsten Konto sehen
 
 
 # ------------------------------------------------------------- Starten ----

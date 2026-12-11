@@ -365,6 +365,7 @@ def connect(path=CATALOG_DB, schema=SCHEMA):
         # „Beiseite“ (aside.py): eigene Zeitleiste/Kalender
         con.execute("CREATE INDEX IF NOT EXISTS items_aside ON items(taken, id) WHERE hidden = 5")
         # Videos: Länge + Live Photo (livephotos.py) für die Kacheln, ohne jede Zeile zu lesen
+        con.execute("CREATE INDEX IF NOT EXISTS items_gps ON items(lat, lon) WHERE lat IS NOT NULL")  # Umkreis (ortsalben.py)
         con.execute("CREATE INDEX IF NOT EXISTS items_vid ON items(id, live, duration) WHERE kind = 'video'")
         # Heikel (content.py): nur die wenigen Treffer im Index
         con.execute("CREATE INDEX IF NOT EXISTS items_nude ON items(nude, taken, id) WHERE nude <> 0")

@@ -1012,7 +1012,45 @@ def r_jobs(h, p):
     if uj.get("running"):
         out.append({"id": "dups", "titel": "Duplikate übernehmen", "seite": "#/duplikate",
                     "done": uj.get("done", 0), "total": uj.get("total", 0), "text": ""})
-    h.send_json({"jobs": out})
+    h.send_json(_jobs_import(out))
+
+
+def _wann(iso):
+    """„08:36“ bzw. „10.12. 22:09“ für die Statusanzeige."""
+    import datetime
+
+    if not iso:
+        return "noch nie"
+    t = datetime.datetime.fromisoformat(iso)
+    return t.strftime("%H:%M" if t.date() == datetime.date.today() else "%d.%m. %H:%M")
+
+
+def _jobs_import(out):
+    """Import/iCloud für die Statusanzeige: was läuft, was schiefging, sonst der Stand je Konto."""
+    import importer
+
+    j, accs, ende = importer.JOB.snapshot(), importer.accounts(), None
+    if j["running"]:
+        out.insert(0, {"id": "import", "titel": j["title"] or "Import", "seite": "#/import", "done": j["done"], "total": j["total"],
+                       "eta": _eta(j["done"], j["total"], j["started"]), "neu": j["new"], "fehlerzahl": j["errors"],
+                       "phase": j["phase"], "datei": j["now"]})
+    elif j["finished"]:
+        ende = {"at": j["finished"], "titel": j["title"], "text": j["message"], "zeigen": bool(j["new"] or j["errors"])}
+    ok = []
+    for a in accs:
+        if j["running"] and j["acc"] == a["id"]:
+            continue
+        if a.get("last_error"):
+            t = "Anmeldung abgelaufen – bitte neu anmelden" if a["last_error"] == importer.LOGIN_EXPIRED else \
+                "Versuch %s fehlgeschlagen" % _wann(a.get("last_try"))
+            if a.get("next"):
+                t += " · nächster gegen " + _wann(a["next"])
+            out.append({"id": "icloud-" + a["id"], "titel": "iCloud: " + a["label"], "seite": "#/import", "fehler": t})
+        else:
+            ok.append({"name": a["label"], "wann": _wann(a.get("last_run")), "neu": a.get("last_new"), "next": _wann(a["next"]) if a["next"] else ""})
+    if ok and not j["running"]:
+        out.append({"id": "icloud", "titel": "iCloud", "seite": "#/import", "info": ok})
+    return {"jobs": out, "ende": ende}
 
 
 def r_update(h, p):
@@ -1754,6 +1792,9 @@ def _remember_deleted(c, key):
 def r_album_add(h, p, aid):
     ids = _ids(h.body())
     c = db()
+    import albumpost
+
+    albumpost.queue(c, int(aid), ids)  # config album_post: fürs geteilte iCloud-Album bereitlegen
     c.executemany("INSERT OR IGNORE INTO album_items(album_id, item_id) VALUES(?,?)", [(int(aid), i) for i in ids])
     c.executemany("DELETE FROM album_removed WHERE album_id=? AND item_id=?", [(int(aid), i) for i in ids])
     c.commit()
@@ -2115,8 +2156,13 @@ def r_stats(h, p):
 
 def r_import_status(h, p):
     import importer
+    import macalben
 
-    h.send_json({"job": importer.JOB.snapshot(), "accounts": importer.accounts(),
+    if "kurz" in p:  # nur für den Hinweis oben in der Leiste
+        return h.send_json({"expired": [a["label"] for a in importer.accounts()
+                                        if (a.get("last_error") or "") == importer.LOGIN_EXPIRED]})
+    h.send_json({"job": importer.JOB.snapshot(), "accounts": importer.accounts(), "icloud_auto_hours": importer.auto_hours(),
+                 "mac_shared": {"on": macalben.enabled()} | macalben.STATE if sys.platform == "darwin" else None,
                  "sources": [{"source": r[0], "imported": r[1], "existing": r[2], "last": r[3]} for r in db().execute(
                      "SELECT source, SUM(status='imported'), SUM(status='exists'), MAX(at) FROM imports GROUP BY source")]})
 
@@ -2179,6 +2225,16 @@ def r_icloudsync_action(h, p):
     if a == "shared":
         cfg = common.load_config()
         cfg["icloud_shared_import"] = bool(b.get("on"))
+        common.save_config(cfg)
+        return h.send_json({"ok": True})
+    if a == "auto":  # eigene iCloud-Konten automatisch abrufen (importer.auto_loop)
+        cfg = common.load_config()
+        cfg["icloud_auto_hours"] = max(0, min(168, float(b.get("hours") or 0)))
+        common.save_config(cfg)
+        return h.send_json({"ok": True})
+    if a == "mac_shared":  # geteilte Alben aus der Fotos-App am Mac zuordnen (macalben.py)
+        cfg = common.load_config()
+        cfg["mac_shared_albums"] = bool(b.get("on"))
         common.save_config(cfg)
         return h.send_json({"ok": True})
     if a == "shared_now":
@@ -3589,7 +3645,7 @@ ROUTES = [
 class ExclusiveServer(ThreadingHTTPServer):
     """Port exklusiv belegen. Unter Windows erlaubt SO_REUSEADDR sonst einen zweiten Server auf
     demselben Port, und Anfragen landen zufällig bei einem alten (evtl. hängenden) Prozess."""
-    allow_reuse_address = False
+    allow_reuse_address = os.name == "posix"  # Mac: sonst nach einem Neustart kurz „belegt“ → Ausweichport
 
     def server_bind(self):
         import socket
@@ -3698,6 +3754,13 @@ def main():
             what = importer.resume_pending()
             if what:
                 print(" Unterbrochener Import wird fortgesetzt:", what)
+            threading.Thread(target=importer.auto_loop, daemon=True).start()
+            import macalben
+
+            threading.Thread(target=macalben.loop, daemon=True).start()
+            import albumpost
+
+            threading.Thread(target=albumpost.loop, daemon=True).start()
         except Exception as ex:
             print(" Import-Fortsetzung nicht möglich:", ex)
         try:

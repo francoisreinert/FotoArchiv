@@ -48,6 +48,8 @@ input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -
 #suggest small { color: var(--muted); margin-left: auto; }
 #indexstatus { font-size: 12px; color: var(--muted); min-width: 180px; cursor: pointer; }
 #indexstatus .bar { height: 4px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+#icwarn { background: #b3261e; color: #fff; padding: 6px 10px; border-radius: 8px; font-weight: 600; white-space: nowrap; }
+#icwarn[hidden] { display: none; }
 #indexstatus .bar i { display: block; height: 100%; background: var(--accent); }
 
 #filters { position: fixed; top: var(--top); left: 0; right: 0; z-index: 19; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;

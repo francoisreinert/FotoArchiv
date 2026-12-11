@@ -930,6 +930,12 @@ def run(full_faces=False):
         except Exception:
             pass
         try:
+            import ortsalben
+
+            ortsalben.apply(con)  # GPS im Umkreis → Album (config place_albums)
+        except Exception as ex:
+            print(" Orts-Alben:", ex)
+        try:
             import livephotos
 
             livephotos.start()  # neue Videos: Live Photo?
